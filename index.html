@@ -596,15 +596,19 @@
      * Inicializa el estado desde Firestore (o caché local / precargado en primer uso)
      * y muestra la interfaz contable una vez autenticado.
      */
-    window.onCloudStateLoaded = function(cloudStateObj) {
+    window.onCloudStateLoaded = function(cloudStateObj, isSharedOwner = false) {
       if (cloudStateObj && Array.isArray(cloudStateObj.cuentas) && Array.isArray(cloudStateObj.asientos)) {
         state = cloudStateObj;
         if (!Array.isArray(state.huchas)) state.huchas = [];
         if (!Array.isArray(state.patrimonioHistorial)) state.patrimonioHistorial = [];
         saveState(true);
       } else {
-        loadState();
-        saveState(false); // Sube los datos iniciales a Firestore la primera vez
+        if (isSharedOwner) {
+          loadState();
+        } else {
+          state = createEmptyData();
+        }
+        saveState(false); // Crea el documento inicial en Firestore la primera vez
       }
       document.getElementById('auth-screen').classList.add('hidden');
       document.getElementById('app-shell').classList.remove('hidden');
