@@ -3376,14 +3376,47 @@
       }
     }
 
+    const SHARED_EMAILS = [
+      'despliegatuscolores@gmail.com',
+      'llbayona@gmail.com'
+    ];
+
+    function isSharedAccount(user) {
+      return Boolean(user?.email && SHARED_EMAILS.includes(user.email.toLowerCase()));
+    }
+
+    function getUserDocId(user) {
+      return isSharedAccount(user) ? 'cuenta_principal' : user.uid;
+    }
+
     async function loadCloudData(user) {
       setSyncBadge('saving', 'Cargando nube...');
+      const shared = isSharedAccount(user);
+      const docId = getUserDocId(user);
+
       try {
-        const ref = doc(db, 'usuarios', user.uid);
-        const snap = await getDoc(ref);
+        const ref = doc(db, 'usuarios', docId);
+        let snap = await getDoc(ref);
         let parsedState = null;
 
-        if (snap.exists()) {
+        // Migración automática: si cuenta_principal aún está vacía, copia tus datos actuales desde tu UID anterior
+        if (!snap.exists() && shared) {
+          const legacyRef = doc(db, 'usuarios', user.uid);
+          const legacySnap = await getDoc(legacyRef);
+          if (legacySnap.exists()) {
+            const legacyData = legacySnap.data();
+            parsedState = typeof legacyData.state === 'string'
+              ? JSON.parse(legacyData.state)
+              : legacyData.state;
+
+            await setDoc(ref, {
+              state: JSON.stringify(parsedState),
+              updatedAt: new Date().toISOString(),
+              email: user.email || '',
+              migratedFrom: user.uid
+            }, { merge: true });
+          }
+        } else if (snap.exists()) {
           const data = snap.data();
           if (typeof data.state === 'string') {
             parsedState = JSON.parse(data.state);
@@ -3394,18 +3427,18 @@
 
         updateUserProfileUI(user);
         setAuthMessage('');
-        window.onCloudStateLoaded(parsedState);
+        window.onCloudStateLoaded(parsedState, shared);
         setSyncBadge('synced', 'Sincronizado en la nube');
       } catch (err) {
         console.error('Error leyendo Firestore:', err);
         if (err.code === 'permission-denied') {
           await signOut(auth);
-          setAuthMessage('Acceso restringido a cuenta autorizada. Este correo de Google no tiene permiso para consultar estos datos.', 'error');
+          setAuthMessage('Acceso restringido. No tienes permiso para consultar estos datos.', 'error');
           window.onCloudSignedOut();
         } else if (!navigator.onLine || err.code === 'unavailable') {
           setSyncBadge('offline', 'Sin conexión');
           updateUserProfileUI(user);
-          window.onCloudStateLoaded(null);
+          window.onCloudStateLoaded(null, shared);
           if (typeof showToast === 'function') showToast('Modo sin conexión: usando caché local.', 'info');
         } else {
           setSyncBadge('error', 'Error nube');
@@ -3423,7 +3456,7 @@
       isSavingCloud = true;
       setSyncBadge('saving', 'Guardando...');
       try {
-        const ref = doc(db, 'usuarios', currentUser.uid);
+        const ref = doc(db, 'usuarios', getUserDocId(currentUser));
         await setDoc(ref, {
           state: JSON.stringify(currentState),
           updatedAt: new Date().toISOString(),
@@ -3434,7 +3467,7 @@
         console.error('Error guardando en Firestore:', err);
         if (err.code === 'permission-denied') {
           await signOut(auth);
-          setAuthMessage('Acceso restringido a cuenta autorizada.', 'error');
+          setAuthMessage('Acceso restringido.', 'error');
           window.onCloudSignedOut();
         } else {
           setSyncBadge('error', 'Error al guardar');
